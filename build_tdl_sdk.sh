@@ -341,7 +341,11 @@ elif [[ "${CHIP_ARCH}" == "CV180X" ]]; then
         CONFIG_DUAL_OS=ON
     fi
 elif [[ "${CHIP_ARCH}" == "CV190X" ]]; then
-    USE_TPU_IVE=OFF
+    # CV190X 没有硬件 IVE，帧差 MD 走 TPU IVE（libcvi_ive_tpu）
+    USE_TPU_IVE=ON
+    if [[ "${DUAL_OS}" = "y" ]]; then
+	CONFIG_DUAL_OS=ON
+    fi
 elif [[ "${CHIP_ARCH}" == "88a2" ]]; then
     MPI_PATH="${TOP_DIR}"/middleware/"${MW_VER}"
     USE_TPU_IVE=OFF

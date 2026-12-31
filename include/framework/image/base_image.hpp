@@ -108,7 +108,7 @@ class ImageFactory {
   static std::shared_ptr<BaseImage> alignFace(
       const std::shared_ptr<BaseImage>& image, const float* src_landmark_xy,
       const float* dst_landmark_xy, int num_points,
-      std::shared_ptr<BaseMemoryPool> memory_pool);
+      std::shared_ptr<BaseMemoryPool> memory_pool, int dst_size = 112);
 
   static std::shared_ptr<BaseImage> alignLicensePlate(
       const std::shared_ptr<BaseImage>& image, const float* src_landmark_xy,

@@ -55,6 +55,8 @@
   X(CLS_ATTRIBUTE_GENDER_AGE_GLASS_MASK, "0:age,1:gender,2:glass,3:mask")     \
   X(CLS_ATTRIBUTE_GENDER_AGE_GLASS_EMOTION,                                   \
     "0:age,1:gender,2:glass,3:emotion")                                       \
+  X(CLS_EMOTION_HSE_B0,                                                       \
+    "0:anger,1:disgust,2:fear,3:happy,4:neutral,5:sad,6:surprise")            \
                                                                               \
   /* image classification */                                                  \
   X(CLS_MASK, "0:mask,1:no mask")                                             \
@@ -108,6 +110,9 @@
   X(FEATURE_CVIFACE, "cviface 256-dimensional feature")                       \
   X(FEATURE_BMFACE_R34, "resnet34 512-dimensional BMFace feature")            \
   X(FEATURE_BMFACE_R50, "resnet50 512-dimensional BMFace feature")            \
+                                                                              \
+  /* speaker / voiceprint recognition */                                      \
+  X(FEATURE_SPEAKER, "speaker voiceprint embedding (ResNet34, 192-dim INT8)") \
                                                                               \
   /* person reid */                                                           \
   X(FEATURE_REID, "reid 128x64 512-dimensional feature")                      \

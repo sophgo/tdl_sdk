@@ -37,11 +37,19 @@ elseif("${CVI_PLATFORM}" STREQUAL "CV181X" OR "${CVI_PLATFORM}" STREQUAL "CV180X
       ${MLIR_SDK_ROOT}/lib/libcvikernel.so
       ${MLIR_SDK_ROOT}/lib/libcviruntime.so
       )
+  if("${CVI_PLATFORM}" STREQUAL "CV190X")
+    # libcvi_ive_tpu.so 依赖 libcvimath.so 的 cvm_* 符号；显式加入链接与安装列表，
+    # 避免链接器无法从 NEEDED 解析。
+    list(APPEND MLIR_LIBS ${MLIR_SDK_ROOT}/lib/libcvimath.so)
+  endif()
   set(MLIR_LIBS_STATIC
       ${MLIR_SDK_ROOT}/lib/libcviruntime-static.a
       ${MLIR_SDK_ROOT}/lib/libcvikernel-static.a
       ${MLIR_SDK_ROOT}/lib/libcnpy.a
-)
+      )
+  if("${CVI_PLATFORM}" STREQUAL "CV190X")
+    list(APPEND MLIR_LIBS_STATIC ${MLIR_SDK_ROOT}/lib/libcvimath-static.a)
+  endif()
 elseif("${CVI_PLATFORM}" STREQUAL "CV184X")
   set(MLIR_LIBS
       ${MLIR_SDK_ROOT}/lib/libbmrt.so

@@ -1,0 +1,29 @@
+{
+  "model_dir": "./models/",
+  "model_config": "./configs/model/model_factory.json",
+  "frame_buffer_size": 0,
+  "pipelines": [
+    {
+      "name": "camera",
+      "enable_snapshot": false,
+      "enable_feature": false,
+      "nodes": {
+        "object_detection_node": {
+          "config_thresh": 0.5
+        },
+        "track_node": {
+          "fuse_track": true
+        },
+        "face_attribute_node": {
+          "per_frame": true,
+          "emotion_model": "hse_b0",
+          "align_size": 224,
+          "run_interval": 4,
+          "max_faces": 3,
+          "smooth_window": 3,
+          "min_votes": 2
+        }
+      }
+    }
+  ]
+}

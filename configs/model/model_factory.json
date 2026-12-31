@@ -172,6 +172,14 @@
       "mean":[0,0,0],
       "std":[255.0,255.0,255.0]
     },
+    "CLS_EMOTION_HSE_B0":{
+      "_comment":"HSEmotion-B0 224x224, 8-class AffectNet logits(0:anger,1:contempt,2:disgust,3:fear,4:happy,5:neutral,6:sad,7:surprise), contempt merged into disgust in postprocess; ImageNet norm is baked into the model, so keep mean 0 / std 1",
+      "types":["emotion"],
+      "file_name":"hs2",
+      "rgb_order":"rgb",
+      "mean":[0,0,0],
+      "std":[1.0,1.0,1.0]
+    },
     "CLS_RGBLIVENESS":{
       "_comment":"output 0:live or 1:spoof",
       "types":["live","spoof"],
@@ -347,6 +355,10 @@
       "rgb_order":"rgb",
       "mean":[127.5,127.5,127.5],
       "std":[128,128,128]
+    },
+    "FEATURE_SPEAKER":{
+      "_comment":"speaker voiceprint embedding 192-dim",
+      "file_name":"feature_speaker_res34_300_80_INT8"
     },
     "FEATURE_BMFACE_R34":{
       "_comment":"output 512 dim feature",

@@ -705,7 +705,7 @@ int tdl_get_similarity_transform_matrix(const float *src_pts_xy,
 
 int get_face_transform(const float *landmark_pts, const int width,
                        float *transform) {
-  assert(width == 96 || width == 112 || width == 64);
+  assert(width == 96 || width == 112 || width == 64 || width == 224);
   // assert(height == 112 || (width == 64 && height == 64));
 
   // int ref_width = width;
@@ -721,6 +721,11 @@ int get_face_transform(const float *landmark_pts, const int width,
     refer_pts = {38.29459953, 51.69630051, 73.53179932, 51.50139999,
                  56.02519989, 71.73660278, 41.54930115, 92.3655014,
                  70.72990036, 92.20410156};
+  } else if (224 == width) {
+    // 112 模板等比放大 2 倍，保持与 112 对齐完全相同的构图
+    refer_pts = {76.58919906,  103.39260102, 147.06359864, 103.00279998,
+                 112.05039978, 143.47320556, 83.09860230,  184.7310028,
+                 141.45980072, 184.40820312};
   } else if (64 == width) {
     refer_pts = {21.88262830, 29.53926611, 42.01607013, 29.42789995,
                  32.01279921, 40.99029482, 23.74127067, 45.7776475,
@@ -852,7 +857,7 @@ int32_t tdl_face_warp_affine(const unsigned char *src_data,
   cv::Mat dst(dst_height, dst_width, CV_8UC3, dst_data, dst_step);
 
   float transform[6];
-  int ret = get_face_transform(src_pts5_xy, 112, transform);
+  int ret = get_face_transform(src_pts5_xy, dst_width, transform);
   if (ret != 0) {
     LOGE("get_face_transform failed");
     return ret;

@@ -1,12 +1,26 @@
 #include "face_pet_capture_app.hpp"
 #include <inttypes.h>
+#include <algorithm>
 #include <cstdio>
+#include <deque>
 #include <json.hpp>
 #include "app/app_data_types.hpp"
 #include "components/snapshot/object_quality.hpp"
 #include "components/tracker/tracker_types.hpp"
 #include "components/video_decoder/video_decoder_type.hpp"
 #include "utils/tdl_log.hpp"
+
+namespace {
+// VPSS 预处理器允许的最小裁剪尺寸（与 vpss_preprocessor.cpp 中保持一致）
+constexpr int kMinFaceCropSize = 32;
+
+// 逐帧表情模式的跨帧状态：track_id -> 已发布类别 / 最近结果窗口 / 最后出现帧
+struct FaceEmotionState {
+  std::map<uint64_t, int> published;
+  std::map<uint64_t, std::deque<int>> history;
+  std::map<uint64_t, uint64_t> last_seen;
+};
+}  // namespace
 
 typedef enum {
   OBJECT_FACE = 0,
@@ -44,17 +58,20 @@ int32_t FacePetCaptureApp::init() {
     // a) 名称
     std::string pipeline_name = pl.at("name").get<std::string>();
     std::cout << "pipeline: " << pipeline_name << "\n";
-    nlohmann::json nodes_cfg = pl.at("nodes");
-    addPipeline(pipeline_name, frame_buffer_size, nodes_cfg);
+    addPipeline(pipeline_name, frame_buffer_size, pl);
   }
   return 0;
 }
 
 int32_t FacePetCaptureApp::addPipeline(const std::string &pipeline_name,
                                        int32_t frame_buffer_size,
-                                       const nlohmann::json &nodes_cfg) {
+                                       const nlohmann::json &pipeline_cfg) {
   std::shared_ptr<PipelineChannel> face_capture_channel =
       std::make_shared<PipelineChannel>(pipeline_name, frame_buffer_size);
+  const nlohmann::json &nodes_cfg = pipeline_cfg.at("nodes");
+  // snapshot / feature 节点可按需关闭：纯出流场景不需要抓拍和特征提取
+  bool enable_snapshot = pipeline_cfg.value("enable_snapshot", true);
+  bool enable_feature = pipeline_cfg.value("enable_feature", true);
   auto get_config = [](const std::string &key, const nlohmann::json &node_cfg) {
     if (node_cfg.contains(key)) {
       return node_cfg.at(key);
@@ -76,10 +93,14 @@ int32_t FacePetCaptureApp::addPipeline(const std::string &pipeline_name,
       getTrackNode(get_config("track_node", nodes_cfg)));
   face_capture_channel->addNode(getLandmarkDetectionNode(
       get_config("landmark_detection_node", nodes_cfg)));
-  face_capture_channel->addNode(
-      getSnapshotNode(get_config("snapshot_node", nodes_cfg)));
-  face_capture_channel->addNode(getFeatureExtractionNode(
-      get_config("feature_extraction_node", nodes_cfg)));
+  if (enable_snapshot) {
+    face_capture_channel->addNode(
+        getSnapshotNode(get_config("snapshot_node", nodes_cfg)));
+  }
+  if (enable_feature) {
+    face_capture_channel->addNode(getFeatureExtractionNode(
+        get_config("feature_extraction_node", nodes_cfg)));
+  }
   if (nodes_cfg.contains("clip_image_feature_node")) {
     face_capture_channel->addNode(getClipImageFeatureNode(
         get_config("clip_image_feature_node", nodes_cfg)));
@@ -151,13 +172,27 @@ int32_t FacePetCaptureApp::getResult(const std::string &pipeline_name,
   }
 
   face_pet_capture_result->face_snapshots =
-      getNodeData<std::vector<ObjectSnapshotInfo>>("snapshots", frame_info);
+      frame_info->node_data_.find("snapshots") != frame_info->node_data_.end()
+          ? getNodeData<std::vector<ObjectSnapshotInfo>>("snapshots",
+                                                         frame_info)
+          : std::vector<ObjectSnapshotInfo>();
   face_pet_capture_result->features =
-      getNodeData<std::map<uint64_t, std::vector<float>>>("features",
-                                                          frame_info);
+      frame_info->node_data_.find("features") != frame_info->node_data_.end()
+          ? getNodeData<std::map<uint64_t, std::vector<float>>>("features",
+                                                                frame_info)
+          : std::map<uint64_t, std::vector<float>>();
   face_pet_capture_result->face_attributes =
-      getNodeData<std::map<uint64_t, std::map<TDLObjectAttributeType, float>>>(
-          "face_attributes", frame_info);
+      frame_info->node_data_.find("face_attributes") !=
+              frame_info->node_data_.end()
+          ? getNodeData<
+                std::map<uint64_t, std::map<TDLObjectAttributeType, float>>>(
+                "face_attributes", frame_info)
+          : std::map<uint64_t, std::map<TDLObjectAttributeType, float>>();
+  face_pet_capture_result->face_emotion =
+      frame_info->node_data_.find("face_emotion") !=
+              frame_info->node_data_.end()
+          ? getNodeData<std::map<uint64_t, int>>("face_emotion", frame_info)
+          : std::map<uint64_t, int>();
   if (image == nullptr) {
     result = Packet::make(face_pet_capture_result);
     return -1;  // return here, for final force all snapshots
@@ -180,9 +215,12 @@ int32_t FacePetCaptureApp::getResult(const std::string &pipeline_name,
 
 std::shared_ptr<ImageEncoder> FacePetCaptureApp::getImageEncoder(
     const std::string &pipeline_name) {
-  return pipeline_channels_[pipeline_name]
-      ->getNode("snapshot_node")
-      ->getWorker()
+  std::shared_ptr<PipelineNode> snapshot_node =
+      pipeline_channels_[pipeline_name]->getNode("snapshot_node");
+  if (snapshot_node == nullptr) {
+    return nullptr;
+  }
+  return snapshot_node->getWorker()
       ->get<std::shared_ptr<ObjectSnapshot>>()
       ->getImageEncoder();
 }
@@ -192,10 +230,12 @@ std::shared_ptr<ObjectSnapshot> FacePetCaptureApp::getSnapshot(
   if (pipeline_channels_.find(pipeline_name) == pipeline_channels_.end()) {
     return nullptr;
   }
-  return pipeline_channels_[pipeline_name]
-      ->getNode("snapshot_node")
-      ->getWorker()
-      ->get<std::shared_ptr<ObjectSnapshot>>();
+  std::shared_ptr<PipelineNode> snapshot_node =
+      pipeline_channels_[pipeline_name]->getNode("snapshot_node");
+  if (snapshot_node == nullptr) {
+    return nullptr;
+  }
+  return snapshot_node->getWorker()->get<std::shared_ptr<ObjectSnapshot>>();
 }
 
 int32_t FacePetCaptureApp::release() {
@@ -464,6 +504,13 @@ std::shared_ptr<PipelineNode> FacePetCaptureApp::getLandmarkDetectionNode(
           int crop_w = int(std::max(orig_w, orig_h) + 0.5f);
           int crop_h = crop_w;
 
+          // VPSS 预处理要求裁剪区域不小于 32x32，过小的脸直接跳过，
+          // 避免 cropResize 返回 nullptr 后传入推理导致崩溃
+          if (crop_w < kMinFaceCropSize || crop_w > img_width ||
+              crop_w > img_height) {
+            continue;
+          }
+
           // 3. 如果有最小裁剪限度，也可以在这里保证不小于它
           float scale = crop_w < 128 ? 128.0f / crop_w : 256.0f / crop_w;
 
@@ -501,6 +548,11 @@ std::shared_ptr<PipelineNode> FacePetCaptureApp::getLandmarkDetectionNode(
           std::shared_ptr<BaseImage> crop_face_img =
               preprocessor->cropResize(image, crop_x, crop_y, crop_w, crop_w,
                                        dst_width, dst_height, dst_image_format);
+          if (crop_face_img == nullptr) {
+            LOGE("cropResize failed, track_id:%" PRIu64 ",crop:%d,%d,%dx%d",
+                 t.track_id_, crop_x, crop_y, crop_w, crop_w);
+            continue;
+          }
 
           crop_face_imgs[t.track_id_] = crop_face_img;
 
@@ -625,6 +677,7 @@ std::shared_ptr<PipelineNode> FacePetCaptureApp::getSnapshotNode(
           float vel = std::hypot(t.velocity_x_, t.velocity_y_);
 
           if (face_head_quality[t.obj_idx_] < 0.4 ||
+              face_infos[t.obj_idx_].landmarks_score.empty() ||
               face_infos[t.obj_idx_].landmarks_score[0] < 0.4) {
             qaulity_scores[t.track_id_] = -1.0f;  // skip directly
           } else {
@@ -812,56 +865,263 @@ std::shared_ptr<PipelineNode> FacePetCaptureApp::getFeatureExtractionNode(
 
 std::shared_ptr<PipelineNode> FacePetCaptureApp::getFaceAttributeNode(
     const nlohmann::json &node_config) {
+  // 配置里没有 face_attribute_node 时 get_config 返回 null，直接 value() 会抛
+  // json type_error，这里统一按空对象处理
+  const nlohmann::json cfg =
+      node_config.is_null() ? nlohmann::json::object() : node_config;
+
+  // 情绪模型可选：attribute(默认，112 四属性) / hse_b0(224 纯情绪)
+  const std::string emotion_model_name =
+      cfg.value("emotion_model", std::string("attribute"));
+  ModelType emotion_model_type =
+      ModelType::CLS_ATTRIBUTE_GENDER_AGE_GLASS_EMOTION;
+  int align_size = 112;
+  if (emotion_model_name == "hse_b0") {
+    emotion_model_type = ModelType::CLS_EMOTION_HSE_B0;
+    align_size = 224;
+  }
+  align_size = cfg.value("align_size", align_size);
+  if (align_size <= 0) {
+    align_size = 112;
+  }
+
   std::shared_ptr<BaseModel> face_attribute_model = nullptr;
   if (model_map_.count("face_attribute")) {
     face_attribute_model = model_map_["face_attribute"];
   } else {
-    face_attribute_model = TDLModelFactory::getInstance().getModel(
-        ModelType::CLS_ATTRIBUTE_GENDER_AGE_GLASS_EMOTION);
+    face_attribute_model =
+        TDLModelFactory::getInstance().getModel(emotion_model_type);
     model_map_["face_attribute"] = face_attribute_model;
   }
   std::shared_ptr<PipelineNode> face_attribute_node =
       node_factory_.createModelNode(face_attribute_model);
   face_attribute_node->setName("face_attribute_node");
 
-  auto lambda_func = [](PtrFrameInfo &frame_info, Packet &packet) -> int32_t {
-    std::shared_ptr<BaseModel> face_attribute_model =
-        packet.get<std::shared_ptr<BaseModel>>();
-    auto images = frame_info->node_data_["align_faces"]
-                      .get<std::vector<std::shared_ptr<BaseImage>>>();
+  bool per_frame = cfg.value("per_frame", false);
+  int run_interval = cfg.value("run_interval", 2);
+  if (run_interval < 1) {
+    run_interval = 1;
+  }
+  int max_faces = cfg.value("max_faces", 3);
+  if (max_faces < 1) {
+    max_faces = 1;
+  }
+  // 表情平滑：最近 smooth_window 次推理里，同一类别达到 min_votes 票才切换
+  int smooth_window = cfg.value("smooth_window", 5);
+  if (smooth_window < 1) {
+    smooth_window = 1;
+  }
+  int min_votes = cfg.value("min_votes", 4);
+  if (min_votes < 1) {
+    min_votes = 1;
+  }
+  if (min_votes > smooth_window) {
+    min_votes = smooth_window;
+  }
 
-    const std::vector<ObjectSnapshotInfo> &snapshots_data =
-        frame_info->node_data_["snapshots"]
-            .get<std::vector<ObjectSnapshotInfo>>();
-
-    const std::vector<size_t> &face_snapshots_index =
-        frame_info->node_data_["face_snapshots_index"]
-            .get<std::vector<size_t>>();
-
-    std::vector<std::shared_ptr<ModelOutputInfo>> out_data;
-    if (images.size() > 0) {
-      int32_t ret = face_attribute_model->inference(images, out_data);
-      if (ret != 0) {
-        std::cout << "feature_extraction_model process failed" << std::endl;
-        assert(false);
+  if (per_frame) {
+    // 逐帧表情模式：直接消费关键点节点产出的裁剪图，不依赖快照/特征节点。
+    // 每 run_interval 帧推理一次，跳过的帧沿用上一次结果；
+    // 滑动窗口多数票平滑：最近 smooth_window 次推理中同一类达到 min_votes
+    // 票才更新显示类别。
+    auto state = std::make_shared<FaceEmotionState>();
+    auto lambda_func = [state, run_interval, max_faces, align_size,
+                        smooth_window, min_votes](PtrFrameInfo &frame_info,
+                                                  Packet &packet) -> int32_t {
+      std::shared_ptr<BaseModel> face_attribute_model =
+          packet.get<std::shared_ptr<BaseModel>>();
+      auto image =
+          frame_info->node_data_["image"].get<std::shared_ptr<BaseImage>>();
+      if (image == nullptr) {
+        std::cout << "image is nullptr" << std::endl;
+        return -1;
       }
-    }
 
-    std::map<uint64_t, std::map<TDLObjectAttributeType, float>> face_attributes;
+      if (frame_info->frame_id_ % static_cast<uint64_t>(run_interval) != 0) {
+        frame_info->node_data_["face_emotion"] = Packet::make(state->published);
+        return 0;
+      }
 
-    for (size_t i = 0; i < images.size(); i++) {
-      std::shared_ptr<ModelAttributeInfo> face_att_meta =
-          std::dynamic_pointer_cast<ModelAttributeInfo>(out_data[i]);
+      const std::vector<TrackerInfo> &track_results =
+          frame_info->node_data_["track_results"]
+              .get<std::vector<TrackerInfo>>();
+      const std::vector<ObjectBoxLandmarkInfo> &face_infos =
+          frame_info->node_data_["face_meta"]
+              .get<std::vector<ObjectBoxLandmarkInfo>>();
+      const std::vector<ObjectBoxLandmarkInfo> &rescale_face_infos =
+          frame_info->node_data_["rescale_face_meta"]
+              .get<std::vector<ObjectBoxLandmarkInfo>>();
+      const std::map<uint64_t, std::shared_ptr<BaseImage>> &crop_face_imgs =
+          frame_info->node_data_["crop_face_imgs"]
+              .get<std::map<uint64_t, std::shared_ptr<BaseImage>>>();
 
-      face_attributes[snapshots_data[face_snapshots_index[i]].track_id] =
-          face_att_meta->attributes;
-    }
+      struct FaceCandidate {
+        uint64_t track_id;
+        int obj_idx;
+        float area;
+      };
+      std::vector<FaceCandidate> candidates;
+      for (const auto &t : track_results) {
+        if (t.box_info_.object_type != TDLObjectType::OBJECT_TYPE_FACE) {
+          continue;
+        }
+        if (t.obj_idx_ < 0 ||
+            t.obj_idx_ >= static_cast<int>(rescale_face_infos.size()) ||
+            t.obj_idx_ >= static_cast<int>(face_infos.size())) {
+          continue;
+        }
+        if (crop_face_imgs.count(t.track_id_) == 0 ||
+            crop_face_imgs.at(t.track_id_) == nullptr) {
+          continue;
+        }
+        const ObjectBoxLandmarkInfo &landmark_info =
+            rescale_face_infos[t.obj_idx_];
+        if (landmark_info.landmarks_x.size() != 5 ||
+            landmark_info.landmarks_y.size() != 5) {
+          continue;
+        }
+        const ObjectBoxLandmarkInfo &box = face_infos[t.obj_idx_];
+        candidates.push_back(
+            {t.track_id_, t.obj_idx_, (box.x2 - box.x1) * (box.y2 - box.y1)});
+      }
 
-    frame_info->node_data_["face_attributes"] = Packet::make(face_attributes);
-    return 0;
-  };
+      // 只保留画面中面积最大的 max_faces 张脸
+      std::sort(candidates.begin(), candidates.end(),
+                [](const FaceCandidate &a, const FaceCandidate &b) {
+                  return a.area > b.area;
+                });
+      if (candidates.size() > static_cast<size_t>(max_faces)) {
+        candidates.resize(max_faces);
+      }
 
-  face_attribute_node->setProcessFunc(lambda_func);
+      std::vector<std::shared_ptr<BaseImage>> images;
+      std::vector<uint64_t> track_ids;
+      for (const auto &candidate : candidates) {
+        const ObjectBoxLandmarkInfo &landmark_info =
+            rescale_face_infos[candidate.obj_idx];
+        float dst_landmarks[10];
+        for (int i = 0; i < 5; i++) {
+          dst_landmarks[2 * i] = landmark_info.landmarks_x[i];
+          dst_landmarks[2 * i + 1] = landmark_info.landmarks_y[i];
+        }
+        std::shared_ptr<BaseImage> aligned_face = ImageFactory::alignFace(
+            crop_face_imgs.at(candidate.track_id), dst_landmarks, nullptr, 5,
+            nullptr, align_size);
+        if (aligned_face == nullptr) {
+          continue;
+        }
+        images.push_back(aligned_face);
+        track_ids.push_back(candidate.track_id);
+      }
+
+      std::vector<std::shared_ptr<ModelOutputInfo>> out_data;
+      if (images.size() > 0) {
+        int32_t ret = face_attribute_model->inference(images, out_data);
+        if (ret != 0) {
+          LOGE("face_attribute_model process failed");
+          return -1;
+        }
+      }
+
+      for (size_t i = 0; i < out_data.size() && i < track_ids.size(); i++) {
+        std::shared_ptr<ModelAttributeInfo> face_att_meta =
+            std::dynamic_pointer_cast<ModelAttributeInfo>(out_data[i]);
+        if (face_att_meta == nullptr) {
+          continue;
+        }
+        int raw_emotion = static_cast<int>(
+            face_att_meta->attributes
+                [TDLObjectAttributeType::OBJECT_ATTRIBUTE_HUMAN_EMOTION]);
+        uint64_t track_id = track_ids[i];
+        state->last_seen[track_id] = frame_info->frame_id_;
+
+        // 滑动窗口多数票：窗口内同一类别达到 min_votes 才发布，
+        // 避免单帧抖动导致标签来回跳
+        std::deque<int> &history = state->history[track_id];
+        history.push_back(raw_emotion);
+        while (history.size() > static_cast<size_t>(smooth_window)) {
+          history.pop_front();
+        }
+        int votes[7] = {0};
+        for (int value : history) {
+          if (value >= 0 && value < 7) {
+            votes[value]++;
+          }
+        }
+        int best_class = -1;
+        int best_count = 0;
+        for (int c = 0; c < 7; c++) {
+          if (votes[c] > best_count) {
+            best_count = votes[c];
+            best_class = c;
+          }
+        }
+        if (best_class >= 0 &&
+            history.size() >= static_cast<size_t>(min_votes) &&
+            best_count >= min_votes) {
+          state->published[track_id] = best_class;
+        }
+      }
+
+      // 清理长时间未出现的 track，避免 ID 复用后显示旧表情
+      for (auto iter = state->last_seen.begin();
+           iter != state->last_seen.end();) {
+        if (frame_info->frame_id_ > iter->second &&
+            frame_info->frame_id_ - iter->second > 60) {
+          state->published.erase(iter->first);
+          state->history.erase(iter->first);
+          iter = state->last_seen.erase(iter);
+        } else {
+          iter++;
+        }
+      }
+
+      frame_info->node_data_["face_emotion"] = Packet::make(state->published);
+      return 0;
+    };
+
+    face_attribute_node->setProcessFunc(lambda_func);
+  } else {
+    auto lambda_func = [](PtrFrameInfo &frame_info, Packet &packet) -> int32_t {
+      std::shared_ptr<BaseModel> face_attribute_model =
+          packet.get<std::shared_ptr<BaseModel>>();
+      auto images = frame_info->node_data_["align_faces"]
+                        .get<std::vector<std::shared_ptr<BaseImage>>>();
+
+      const std::vector<ObjectSnapshotInfo> &snapshots_data =
+          frame_info->node_data_["snapshots"]
+              .get<std::vector<ObjectSnapshotInfo>>();
+
+      const std::vector<size_t> &face_snapshots_index =
+          frame_info->node_data_["face_snapshots_index"]
+              .get<std::vector<size_t>>();
+
+      std::vector<std::shared_ptr<ModelOutputInfo>> out_data;
+      if (images.size() > 0) {
+        int32_t ret = face_attribute_model->inference(images, out_data);
+        if (ret != 0) {
+          std::cout << "feature_extraction_model process failed" << std::endl;
+          assert(false);
+        }
+      }
+
+      std::map<uint64_t, std::map<TDLObjectAttributeType, float>>
+          face_attributes;
+
+      for (size_t i = 0; i < images.size(); i++) {
+        std::shared_ptr<ModelAttributeInfo> face_att_meta =
+            std::dynamic_pointer_cast<ModelAttributeInfo>(out_data[i]);
+
+        face_attributes[snapshots_data[face_snapshots_index[i]].track_id] =
+            face_att_meta->attributes;
+      }
+
+      frame_info->node_data_["face_attributes"] = Packet::make(face_attributes);
+      return 0;
+    };
+
+    face_attribute_node->setProcessFunc(lambda_func);
+  }
 
   if (node_config.contains("config_thresh")) {
     double thresh = node_config.at("config_thresh");

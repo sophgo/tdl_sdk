@@ -45,6 +45,7 @@ if ("${CVI_PLATFORM}" STREQUAL "CV180X" OR
     "${CVI_PLATFORM}" STREQUAL "CV183X" OR
     "${CVI_PLATFORM}" STREQUAL "CV184X" )
    set(EX_SRCS ${EX_SRCS} $<TARGET_OBJECTS:audio>)
+   set(CORES_SRCS ${CORES_SRCS} $<TARGET_OBJECTS:speaker_library>)
 endif()
 
 
@@ -66,7 +67,7 @@ if("${CVI_PLATFORM}" STREQUAL "CMODEL_CV184X" OR "${CVI_PLATFORM}" STREQUAL "CV1
    set(CORES_SRCS ${CORES_SRCS} $<TARGET_OBJECTS:ive>)
 endif()
 
-if("${CVI_PLATFORM}" STREQUAL "CV180X" OR "${CVI_PLATFORM}" STREQUAL "CV181X" OR "${CVI_PLATFORM}" STREQUAL "CV184X"  OR "${CVI_PLATFORM}" STREQUAL "88a2" OR "${CVI_PLATFORM}" STREQUAL "CMODEL_CV184X")
+if("${CVI_PLATFORM}" STREQUAL "CV180X" OR "${CVI_PLATFORM}" STREQUAL "CV181X" OR "${CVI_PLATFORM}" STREQUAL "CV184X"  OR "${CVI_PLATFORM}" STREQUAL "CV190X" OR "${CVI_PLATFORM}" STREQUAL "88a2" OR "${CVI_PLATFORM}" STREQUAL "CMODEL_CV184X")
    set(CORES_SRCS ${CORES_SRCS} $<TARGET_OBJECTS:motion_detect>)
 endif()
 
@@ -83,8 +84,10 @@ if(NOT DEFINED ENABLE_APP_PIPELINE OR ENABLE_APP_PIPELINE)
       ${OPENCV_LIBS_IMCODEC}
       ${IVE_LIBS}
       ${ZLIB_LIBRARY}
-      kaldi-native-fbank-core
    )
+   if(TARGET kaldi-native-fbank-core)
+      target_link_libraries(tdl_core kaldi-native-fbank-core)
+   endif()
 else()
    target_link_libraries(tdl_core
    ${MLIR_LIBS}

@@ -78,9 +78,15 @@ endif()
 if (NOT ("${CVI_PLATFORM}" STREQUAL "CV180X") AND
     NOT ("${CVI_PLATFORM}" STREQUAL "CV181X") AND
     NOT ("${CVI_PLATFORM}" STREQUAL "CV184X") AND
+    NOT ("${CVI_PLATFORM}" STREQUAL "CV190X") AND
     NOT ("${CVI_PLATFORM}" STREQUAL "CMODEL_CV184X"))
   list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/sample_img_motion_detection.cpp)
   list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/sample_img_motion_detection_test.cpp)
+  list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/camera/sample_vi_md.cpp)
+endif()
+
+# CV190X 的 VI 解码链路尚未适配，camera 版 MD 示例仍需排除（img 版可用）。
+if ("${CVI_PLATFORM}" STREQUAL "CV190X")
   list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/camera/sample_vi_md.cpp)
 endif()
 
@@ -101,6 +107,7 @@ if (NOT ("${CVI_PLATFORM}" STREQUAL "CV180X") AND
   list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/sample_microphone_audio_asr.cpp)
   list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/sample_microphone_audio_vad_asr.cpp)
   list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/sample_paly_audio.cpp)
+  list(REMOVE_ITEM SAMPLE_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/sample_microphone_audio_vad_speaker.cpp)
 endif()
 
 message(STATUS "SAMPLE_SRC_FILES:${SAMPLE_SRC_FILES}")

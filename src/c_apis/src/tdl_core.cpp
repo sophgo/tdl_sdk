@@ -1700,7 +1700,8 @@ int32_t TDL_SegMotionDetection(TDLHandle handle, const TDLModel model_id,
   return 0;
 }
 
-#if defined(__CV181X__) || defined(__CV184X__) || defined(__CV186X__)
+#if defined(__CV181X__) || defined(__CV184X__) || defined(__CV186X__) || \
+    defined(__CV190X__)
 
 int32_t TDL_MotionDetection(TDLHandle handle, TDLImage background,
                             TDLImage detect_image, TDLObject *roi,
@@ -1951,7 +1952,8 @@ int32_t TDL_APP_Capture(TDLHandle handle, const char *channel_name,
 
   std::string task_name = context->app_task->getTaskName();
 
-  if (context->encoder == nullptr) {
+  if (context->encoder == nullptr && !context->encoder_init_attempted) {
+    context->encoder_init_attempted = true;
     if (task_name == "face_capture") {
       context->encoder =
           (std::dynamic_pointer_cast<FaceCaptureApp>(context->app_task))
@@ -2213,6 +2215,16 @@ int32_t TDL_APP_Capture(TDLHandle handle, const char *channel_name,
             .track_id = track_info.track_id_;
       }
     }
+  }
+
+  // 逐帧表情：按 track_id 回填到 face_meta，0xFF 表示本帧没有结果
+  for (uint32_t i = 0; i < capture_info->face_meta.size; i++) {
+    auto emotion_iter = ori_capture_info->face_emotion.find(
+        capture_info->face_meta.info[i].track_id);
+    capture_info->face_meta.info[i].emotion =
+        emotion_iter != ori_capture_info->face_emotion.end()
+            ? static_cast<uint8_t>(emotion_iter->second)
+            : 0xFF;
   }
 
   capture_info->snapshot_size = ori_capture_info->face_snapshots.size();

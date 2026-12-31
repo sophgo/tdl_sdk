@@ -92,6 +92,13 @@ class IVEImpl {
   //                        0;
   virtual int32_t frameDiff(IVEImageImpl *pSrc1, IVEImageImpl *pSrc2,
                             IVEImageImpl *pDst, CVI_U8 threshold) = 0;
+  // 缩放到目标图像尺寸；不支持的实现返回失败
+  virtual int32_t resize(IVEImageImpl *pSrc, IVEImageImpl *pDst) = 0;
+  // 5x5 形态学，mask 按行展开共 25 个元素（非 0 视为有效点）
+  virtual int32_t erode(IVEImageImpl *pSrc, IVEImageImpl *pDst,
+                        const std::vector<int32_t> &mask) = 0;
+  virtual int32_t dilate(IVEImageImpl *pSrc, IVEImageImpl *pDst,
+                         const std::vector<int32_t> &mask) = 0;
 
   // TODO: Maybe there are more elegant ways to get handle
   virtual void *getHandle() = 0;

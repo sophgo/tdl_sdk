@@ -34,6 +34,8 @@ struct FacePetCaptureResult {
   std::vector<ObjectSnapshotInfo> face_snapshots;
   std::map<uint64_t, std::vector<float>> features;
   std::map<uint64_t, std::map<TDLObjectAttributeType, float>> face_attributes;
+  // per-frame emotion, key: track_id, value: emotion class index
+  std::map<uint64_t, int> face_emotion;
 };
 
 struct FallDetectionResult {

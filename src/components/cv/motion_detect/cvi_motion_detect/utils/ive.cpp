@@ -158,4 +158,18 @@ int32_t IVE::frameDiff(IVEImage *pSrc1, IVEImage *pSrc2, IVEImage *pDst,
                              pDst->getImpl(), threshold);
 }
 
+int32_t IVE::resize(IVEImage *pSrc, IVEImage *pDst) {
+  return mp_impl_->resize(pSrc->getImpl(), pDst->getImpl());
+}
+
+int32_t IVE::erode(IVEImage *pSrc, IVEImage *pDst,
+                   const std::vector<int32_t> &mask) {
+  return mp_impl_->erode(pSrc->getImpl(), pDst->getImpl(), mask);
+}
+
+int32_t IVE::dilate(IVEImage *pSrc, IVEImage *pDst,
+                    const std::vector<int32_t> &mask) {
+  return mp_impl_->dilate(pSrc->getImpl(), pDst->getImpl(), mask);
+}
+
 }  // namespace ive

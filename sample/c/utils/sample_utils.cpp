@@ -155,8 +155,12 @@ int32_t InitCamera(TDLHandle handle, int w, int h, ImageFormatE image_fmt,
     return -1;
   }
 
-  context->video_decoder->initialize(w, h, ConvertPixelFormat(image_fmt),
-                                     vb_buffer_num);
+  int32_t ret = context->video_decoder->initialize(
+      w, h, ConvertPixelFormat(image_fmt), vb_buffer_num);
+  if (ret != 0) {
+    LOGE("video decoder initialize failed with %#x\n", ret);
+    return ret;
+  }
 
   return 0;
 }

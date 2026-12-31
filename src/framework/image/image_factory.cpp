@@ -233,7 +233,7 @@ int32_t ImageFactory::writeImage(const std::string& file_path,
 std::shared_ptr<BaseImage> ImageFactory::alignFace(
     const std::shared_ptr<BaseImage>& image, const float* src_landmark_xy,
     const float* dst_landmark_xy, int num_points,
-    std::shared_ptr<BaseMemoryPool> memory_pool) {
+    std::shared_ptr<BaseMemoryPool> memory_pool, int dst_size) {
   if (image == nullptr) {
     LOGE("Image is nullptr");
     return nullptr;
@@ -251,7 +251,7 @@ std::shared_ptr<BaseImage> ImageFactory::alignFace(
     return nullptr;
   }
 
-  int dst_img_size = 112;
+  int dst_img_size = dst_size;
 
   // 若输入为任一 YUV420SP，目标格式统一为 RGB_PACKED
   ImageFormat dst_format =

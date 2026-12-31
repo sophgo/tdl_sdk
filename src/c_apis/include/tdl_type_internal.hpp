@@ -30,6 +30,7 @@ typedef struct {
   std::shared_ptr<Tracker> tracker;
   std::shared_ptr<ModelASRInfo> asr_meta;
   std::shared_ptr<ObjectSnapshot> snapshot_comp;
+  bool encoder_init_attempted = false;
 } TDLContext;
 
 typedef struct {

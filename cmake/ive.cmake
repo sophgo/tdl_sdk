@@ -13,7 +13,16 @@ if(USE_TPU_IVE)
 
     set(IVE_INCLUDES ${TPU_IVE_SDK_ROOT}/include/)
     set(IVE_LIBS     ${TPU_IVE_SDK_ROOT}/lib/libcvi_ive_tpu.so)
-    set(IVE_LIBS_STATIC ${MIDDLEWARE_SDK_ROOT}/lib/libcvi_ive_tpu.a)
+    if("${CVI_PLATFORM}" STREQUAL "CV190X")
+        # CV190X 的 TPU IVE 由 ive 仓库直接装到 TPU_IVE_SDK_ROOT，静态库名为
+        # libcvi_ive_tpu-static.a；它引用 cvimath 的 cvm_* 符号，静态链接时
+        # 需一并带上 libcvimath-static.a。
+        set(IVE_LIBS_STATIC
+            ${TPU_IVE_SDK_ROOT}/lib/libcvi_ive_tpu-static.a
+            ${MLIR_SDK_ROOT}/lib/libcvimath-static.a)
+    else()
+        set(IVE_LIBS_STATIC ${MIDDLEWARE_SDK_ROOT}/lib/libcvi_ive_tpu.a)
+    endif()
 
     add_definitions(-DUSE_TPU_IVE)
 

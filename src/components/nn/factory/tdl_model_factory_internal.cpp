@@ -4,6 +4,7 @@
 #include "audio_classification/aeroear_classification.hpp"
 #include "audio_classification/audio_classification.hpp"
 #include "depth_estimation/stereo.hpp"
+#include "emotion/hse_motion_cls.hpp"
 #include "face_attribute/face_attribute_cls.hpp"
 #include "face_detection/scrfd.hpp"
 #include "face_landmark/face_landmark_det2.hpp"
@@ -36,6 +37,7 @@
 #include "utils/tdl_log.hpp"
 #ifndef DISABLE_SPEECH_RECOGNITION
 #include "audio_classification/fsmn_vad.hpp"
+#include "audio_classification/speaker_recognition.hpp"
 #include "speech_recognition/zipformer_decoder.hpp"
 #include "speech_recognition/zipformer_encoder.hpp"
 #include "speech_recognition/zipformer_joiner.hpp"
@@ -91,6 +93,9 @@ std::shared_ptr<BaseModel> TDLModelFactory::getModelInstance(
     // 11. 人声检测模型
   } else if (isVoiceActivityDetectionModel(model_type)) {
     model = createVoiceActivityDetectionModel(model_type);
+    // 12. 声纹识别模型
+  } else if (isSpeakerRecognitionModel(model_type)) {
+    model = createSpeakerRecognitionModel(model_type);
   } else {
     LOGE("model type %s not supported", modelTypeToString(model_type).c_str());
     return nullptr;
@@ -163,6 +168,7 @@ bool TDLModelFactory::isClassificationModel(const ModelType model_type) {
           model_type == ModelType::CLS_ATTRIBUTE_GENDER_AGE_GLASS ||
           model_type == ModelType::CLS_ATTRIBUTE_GENDER_AGE_GLASS_MASK ||
           model_type == ModelType::CLS_ATTRIBUTE_GENDER_AGE_GLASS_EMOTION ||
+          model_type == ModelType::CLS_EMOTION_HSE_B0 ||
           model_type == ModelType::CLS_RGBLIVENESS ||
           model_type == ModelType::CLS_YOLOV8 ||
           model_type == ModelType::CLS_ISP_SCENE ||
@@ -210,6 +216,10 @@ bool TDLModelFactory::isSpeechRecognitionModel(const ModelType model_type) {
 bool TDLModelFactory::isVoiceActivityDetectionModel(
     const ModelType model_type) {
   return (model_type == ModelType::VAD_FSMN);
+}
+
+bool TDLModelFactory::isSpeakerRecognitionModel(const ModelType model_type) {
+  return (model_type == ModelType::FEATURE_SPEAKER);
 }
 // 创建函数实现
 std::shared_ptr<BaseModel> TDLModelFactory::createObjectDetectionModel(
@@ -513,6 +523,8 @@ std::shared_ptr<BaseModel> TDLModelFactory::createClassificationModel(
   } else if (model_type == ModelType::CLS_ATTRIBUTE_GENDER_AGE_GLASS_EMOTION) {
     model = std::make_shared<FaceAttribute_CLS>(
         FaceAttributeModel::GENDER_AGE_GLASS_EMOTION);
+  } else if (model_type == ModelType::CLS_EMOTION_HSE_B0) {
+    model = std::make_shared<HSEmotion_CLS>();
   }
 #endif
 
@@ -580,5 +592,14 @@ std::shared_ptr<BaseModel> TDLModelFactory::createVoiceActivityDetectionModel(
   }
 #endif
 
+  return model;
+}
+
+std::shared_ptr<BaseModel> TDLModelFactory::createSpeakerRecognitionModel(
+    const ModelType model_type) {
+  std::shared_ptr<BaseModel> model = nullptr;
+#ifndef DISABLE_SPEECH_RECOGNITION
+  model = std::make_shared<SpeakerRecognition>();
+#endif
   return model;
 }

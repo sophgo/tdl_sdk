@@ -17,7 +17,7 @@ class FacePetCaptureApp : public AppTask {
 
   int32_t addPipeline(const std::string &pipeline_name,
                       int32_t frame_buffer_size,
-                      const nlohmann::json &nodes_cfg);
+                      const nlohmann::json &pipeline_cfg);
   int32_t getResult(const std::string &pipeline_name, Packet &result) override;
   std::shared_ptr<ImageEncoder> getImageEncoder(
       const std::string &pipeline_name);

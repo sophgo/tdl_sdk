@@ -515,7 +515,8 @@ int32_t TDL_SegMotionDetection(TDLHandle handle, const TDLModel model_id,
                                TDLImage image_handle, uint32_t min_area,
                                TDLObject *obj_meta);
 
-#if defined(__CV181X__) || defined(__CV184X__) || defined(__CV186X__)
+#if defined(__CV181X__) || defined(__CV184X__) || defined(__CV186X__) || \
+    defined(__CV190X__)
 /**
  * @brief 执行移动侦测任务
  *

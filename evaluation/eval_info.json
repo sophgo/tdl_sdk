@@ -582,5 +582,15 @@
         "dataset_dir": "instance_seg/coco128_seg/images/train2017"
       }
     }
+  ],
+  "eval_speaker_feature": [
+    {
+      "feature_speaker_res34_300_80_INT8": {
+        "model_id": "FEATURE_SPEAKER",
+        "file_list": "speak3d/file_list.txt",
+        "dataset_dir": "speak3d/images",
+        "target_chips": ["cv184x", "cv181x"]
+      }
+    }
   ]
 }

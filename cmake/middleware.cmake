@@ -353,6 +353,12 @@ if(${CVI_PLATFORM} STREQUAL "CV190X")
         ${MIDDLEWARE_SDK_ROOT}/lib/libvo.a
         ${MIDDLEWARE_SDK_ROOT}/lib/libcvi_bin_isp.a
         ${MIDDLEWARE_SDK_ROOT}/lib/libmisc.a)
+    if(${CONFIG_DUAL_OS} STREQUAL "ON")
+        list(REMOVE_ITEM MIDDLEWARE_LIBS
+            ${MIDDLEWARE_SDK_ROOT}/lib/libsns_full.so)
+        list(REMOVE_ITEM MIDDLEWARE_LIBS_STATIC
+            ${MIDDLEWARE_SDK_ROOT}/lib/libsns_full.a)
+    endif()
 endif()
 
 set(MIDDLEWARE_AUDIO_LIBS

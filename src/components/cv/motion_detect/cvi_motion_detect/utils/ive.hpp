@@ -80,6 +80,13 @@ class IVE {
   //                CVI_U8 u8MidVal, CVI_U8 u8MaxVal);
   int32_t frameDiff(IVEImage *pSrc1, IVEImage *pSrc2, IVEImage *pDst,
                     CVI_U8 threshold);
+  // 缩放到目标图像尺寸（CV190X 走 TPU IVE 的 CVI_IVE_Resize）
+  int32_t resize(IVEImage *pSrc, IVEImage *pDst);
+  // 5x5 形态学（CV190X 走 TPU IVE，并在内部做一次二值化）
+  int32_t erode(IVEImage *pSrc, IVEImage *pDst,
+                const std::vector<int32_t> &mask);
+  int32_t dilate(IVEImage *pSrc, IVEImage *pDst,
+                 const std::vector<int32_t> &mask);
   IVEImpl *getImpl();
 
  private:

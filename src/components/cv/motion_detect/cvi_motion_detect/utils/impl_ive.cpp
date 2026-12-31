@@ -1,9 +1,38 @@
+#if defined(__CV190X__)
+#include <ive.h>
+#else
 #include <cvi_ive.h>
+#endif
+#include <stdint.h>
 #include <string.h>
 #include <string>
 
 #include "impl_ive.hpp"
 #include "utils/tdl_log.hpp"
+
+#ifndef LUMA_PHY_ALIGN
+#define LUMA_PHY_ALIGN 16
+#endif
+
+// 硬件 IVE（CV181X 等）与 TPU IVE（CV190X）的图像结构字段名不同：
+//   硬件 IVE：u64VirAddr / u32Stride / u32Width / u32Height
+//   TPU IVE ：pu8VirAddr / u16Stride / u16Width / u16Height
+#if defined(__CV190X__)
+#define IVE_IMG_VADDR(img, i) ((img).pu8VirAddr[i])
+#define IVE_IMG_VADDR64(img, i) \
+  static_cast<CVI_U64>(reinterpret_cast<uintptr_t>((img).pu8VirAddr[i]))
+#define IVE_IMG_STRIDE(img, i) ((img).u16Stride[i])
+#define IVE_IMG_WIDTH(img) ((img).u16Width)
+#define IVE_IMG_HEIGHT(img) ((img).u16Height)
+#else
+#define IVE_IMG_VADDR(img, i) \
+  reinterpret_cast<CVI_U8 *>(static_cast<uintptr_t>((img).u64VirAddr[i]))
+#define IVE_IMG_VADDR64(img, i) ((img).u64VirAddr[i])
+#define IVE_IMG_STRIDE(img, i) ((img).u32Stride[i])
+#define IVE_IMG_WIDTH(img) ((img).u32Width)
+#define IVE_IMG_HEIGHT(img) ((img).u32Height)
+#endif
+
 namespace ive {
 
 class HWIVEImage : public IVEImageImpl {
@@ -84,6 +113,11 @@ class HWIVE : public IVEImpl {
   //                        CVI_U8 u8MaxVal) override;
   virtual int32_t frameDiff(IVEImageImpl *pSrc1, IVEImageImpl *pSrc2,
                             IVEImageImpl *pDst, CVI_U8 threshold) override;
+  virtual int32_t resize(IVEImageImpl *pSrc, IVEImageImpl *pDst) override;
+  virtual int32_t erode(IVEImageImpl *pSrc, IVEImageImpl *pDst,
+                        const std::vector<int32_t> &mask) override;
+  virtual int32_t dilate(IVEImageImpl *pSrc, IVEImageImpl *pDst,
+                         const std::vector<int32_t> &mask) override;
 
   virtual void *getHandle() override;
 
@@ -124,6 +158,13 @@ int32_t HWIVEImage::create(IVEImpl *ive_instance, ImageType enType,
     return CVI_FAILURE;
   }
   m_handle = m_handle_;
+#if defined(__CV190X__)
+  // TPU IVE 不提供 CVI_IVE_CreateImage_Cached，统一走普通分配；
+  // 缓存一致性由 CVI_IVE_BufFlush / CVI_IVE_BufRequest 负责。
+  (void)cached;
+  return CVI_IVE_CreateImage(m_handle, &ive_image, convert(enType), u16Width,
+                             u16Height);
+#else
   if (cached) {
     return CVI_IVE_CreateImage_Cached(m_handle, &ive_image, convert(enType),
                                       u16Width, u16Height);
@@ -131,6 +172,7 @@ int32_t HWIVEImage::create(IVEImpl *ive_instance, ImageType enType,
     return CVI_IVE_CreateImage(m_handle, &ive_image, convert(enType), u16Width,
                                u16Height);
   }
+#endif
 }
 
 int32_t HWIVEImage::create(IVEImpl *ive_instance, ImageType enType,
@@ -166,7 +208,14 @@ int32_t HWIVEImage::free() {
 }
 
 int32_t HWIVEImage::write(const std::string &fname) {
+#if defined(__CV190X__)
+  // TPU IVE 未提供 CVI_IVE_WriteImg，写图仅用于调试，直接返回失败。
+  (void)fname;
+  LOGE("IVEImage::write is not supported on CV190X\n");
+  return CVI_FAILURE;
+#else
   return CVI_IVE_WriteImg(m_handle, fname.c_str(), &ive_image);
+#endif
 }
 
 // int32_t HWIVEImage::toFrame(VIDEO_FRAME_INFO_S *frame, bool invertPackage) {
@@ -191,6 +240,11 @@ int32_t HWIVEImage::write(const std::string &fname) {
 // }
 
 int32_t HWIVEImage::fromFrame(VIDEO_FRAME_INFO_S *frame) {
+#if defined(__CV190X__)
+  // TPU IVE 通过 CVI_IVE_VideoFrameInfo2Image 建立对 VIDEO_FRAME 的零拷贝引用；
+  // 首次调用创建 tpu_block，之后按帧地址 ReInit。
+  return CVI_IVE_VideoFrameInfo2Image(frame, &ive_image);
+#else
   ive_image.u64PhyAddr[0] = frame->stVFrame.u64PhyAddr[0];
   ive_image.u64PhyAddr[1] = frame->stVFrame.u64PhyAddr[1];
   ive_image.u64PhyAddr[2] = frame->stVFrame.u64PhyAddr[2];
@@ -209,21 +263,21 @@ int32_t HWIVEImage::fromFrame(VIDEO_FRAME_INFO_S *frame) {
   ive_image.u32Width = frame->stVFrame.u32Width;
   ive_image.u32Height = frame->stVFrame.u32Height;
   return CVI_SUCCESS;
+#endif
 }
 
-CVI_U32 HWIVEImage::getHeight() { return ive_image.u32Height; }
+CVI_U32 HWIVEImage::getHeight() { return IVE_IMG_HEIGHT(ive_image); }
 
-CVI_U32 HWIVEImage::getWidth() { return ive_image.u32Width; }
+CVI_U32 HWIVEImage::getWidth() { return IVE_IMG_WIDTH(ive_image); }
 
 std::vector<CVI_U32> HWIVEImage::getStride() {
-  return std::vector<CVI_U32>(std::begin(ive_image.u32Stride),
-                              std::end(ive_image.u32Stride));
+  return {IVE_IMG_STRIDE(ive_image, 0), IVE_IMG_STRIDE(ive_image, 1),
+          IVE_IMG_STRIDE(ive_image, 2)};
 }
 
 std::vector<CVI_U8 *> HWIVEImage::getVAddr() {
-  return {reinterpret_cast<CVI_U8 *>(ive_image.u64VirAddr[0]),
-          reinterpret_cast<CVI_U8 *>(ive_image.u64VirAddr[1]),
-          reinterpret_cast<CVI_U8 *>(ive_image.u64VirAddr[2])};
+  return {IVE_IMG_VADDR(ive_image, 0), IVE_IMG_VADDR(ive_image, 1),
+          IVE_IMG_VADDR(ive_image, 2)};
 }
 
 std::vector<CVI_U64> HWIVEImage::getPAddr() {
@@ -328,6 +382,11 @@ IVE_THRESH_MODE_E HWIVE::convert(ThreshMode mode) {
   switch (mode) {
     case BINARY:
       return IVE_THRESH_MODE_BINARY;
+#if defined(__CV190X__)
+    // TPU IVE 支持 BINARY / SLOPE，其余模式走 default。
+    case SLOPE:
+      return IVE_THRESH_MODE_SLOPE;
+#else
     case TRUNC:
       return IVE_THRESH_MODE_TRUNC;
     case TO_MINVAL:
@@ -342,6 +401,7 @@ IVE_THRESH_MODE_E HWIVE::convert(ThreshMode mode) {
       return IVE_THRESH_MODE_MIN_ORI_MAX;
     case ORI_MID_ORI:
       return IVE_THRESH_MODE_ORI_MID_ORI;
+#endif
     default:
       return IVE_THRESH_MODE_BUTT;
   }
@@ -382,11 +442,15 @@ HWIVE::HWIVE() : m_handle(NULL) {}
 
 int32_t HWIVE::init() {
   m_handle = CVI_IVE_CreateHandle();
+#if defined(__CV190X__)
+  return m_handle == NULL ? CVI_FAILURE : CVI_SUCCESS;
+#else
   IVE_HANDLE_CTX *ctx = static_cast<IVE_HANDLE_CTX *>(m_handle);
   if (ctx->devfd == ERR_IVE_OPEN_FILE) {
     return CVI_FAILURE;
   }
   return CVI_SUCCESS;
+#endif
 }
 
 int32_t HWIVE::destroy() { return CVI_IVE_DestroyHandle(m_handle); }
@@ -408,11 +472,21 @@ CVI_U32 HWIVE::getWidthAlign() { return LUMA_PHY_ALIGN; }
 
 IVE_DATA_S convertFrom(IVE_IMAGE_S *image) {
   IVE_DATA_S data;
+#if defined(__CV190X__)
+  memset(&data, 0, sizeof(data));
+  data.u32PhyAddr = static_cast<CVI_U32>(image->u64PhyAddr[0]);
+  data.pu8VirAddr = IVE_IMG_VADDR(*image, 0);
+  data.u16Stride = static_cast<CVI_U16>(IVE_IMG_STRIDE(*image, 0));
+  data.u16Width = static_cast<CVI_U16>(IVE_IMG_WIDTH(*image));
+  data.u16Height = static_cast<CVI_U16>(IVE_IMG_HEIGHT(*image));
+  data.tpu_block = image->tpu_block;
+#else
   data.u32Height = image->u32Height;
   data.u32Stride = image->u32Stride[0];
   data.u32Width = image->u32Width;
   data.u64PhyAddr = image->u64PhyAddr[0];
   data.u64VirAddr = image->u64VirAddr[0];
+#endif
   return data;
 }
 
@@ -438,10 +512,15 @@ int32_t HWIVE::dma(IVEImageImpl *pSrc, IVEImageImpl *pDst, DMAMode mode,
     return CVI_FAILURE;
   }
 
+#if defined(__CV190X__)
+  // TPU IVE 的 CVI_IVE_DMA 直接接收 IVE_IMAGE_S。
+  return CVI_IVE_DMA(m_handle, UNWRAP(pSrc), UNWRAP(pDst), &ctrl, false);
+#else
   IVE_DATA_S src_data = convertFrom(UNWRAP(pSrc));
-  IVE_DATA_S src_dst = convertFrom(UNWRAP(pDst));
+  IVE_DATA_S dst_data = convertFrom(UNWRAP(pDst));
 
-  return CVI_IVE_DMA(m_handle, &src_data, &src_dst, &ctrl, false);
+  return CVI_IVE_DMA(m_handle, &src_data, &dst_data, &ctrl, false);
+#endif
 }
 
 // int32_t HWIVE::sub(IVEImageImpl *pSrc1, IVEImageImpl *pSrc2, IVEImageImpl
@@ -554,8 +633,49 @@ int32_t HWIVE::dma(IVEImageImpl *pSrc, IVEImageImpl *pDst, DMAMode mode,
 //   return CVI_IVE_Thresh(m_handle, UNWRAP(pSrc), UNWRAP(pDst), &ctrl, false);
 // }
 
+int32_t HWIVE::resize(IVEImageImpl *pSrc, IVEImageImpl *pDst) {
+#if defined(__CV190X__)
+  // TPU IVE 提供 CVI_IVE_Resize（CPU 缩放实现），用于把输入帧降到工作分辨率。
+  IVE_RESIZE_CTRL_S ctrl;
+  memset(&ctrl, 0, sizeof(ctrl));
+  return CVI_IVE_Resize(m_handle, UNWRAP(pSrc), UNWRAP(pDst), &ctrl, false);
+#else
+  (void)pSrc;
+  (void)pDst;
+  LOGE("IVE resize is not supported on this platform\n");
+  return CVI_FAILURE;
+#endif
+}
+
 int32_t HWIVE::frameDiff(IVEImageImpl *pSrc1, IVEImageImpl *pSrc2,
                          IVEImageImpl *pDst, CVI_U8 threshold) {
+#if defined(__CV190X__)
+  // TPU IVE 没有一体的 FrameDiffMotion 算子，用 Sub(ABS) + Thresh(BINARY)
+  // 等价实现：
+  //   dst = |src1 - src2|，再按 threshold 二值化为 0/255。
+  IVE_SUB_CTRL_S sub_ctrl;
+  memset(&sub_ctrl, 0, sizeof(sub_ctrl));
+  sub_ctrl.enMode = IVE_SUB_MODE_ABS;
+  int32_t ret = CVI_IVE_Sub(m_handle, UNWRAP(pSrc1), UNWRAP(pSrc2),
+                            UNWRAP(pDst), &sub_ctrl, false);
+  if (ret != CVI_SUCCESS) {
+    LOGE("CVI_IVE_Sub failed: %d\n", ret);
+    return ret;
+  }
+
+  IVE_THRESH_CTRL_S thresh_ctrl;
+  memset(&thresh_ctrl, 0, sizeof(thresh_ctrl));
+  thresh_ctrl.enMode = IVE_THRESH_MODE_BINARY;
+  thresh_ctrl.u8MinVal = 0;
+  thresh_ctrl.u8MaxVal = 255;
+  thresh_ctrl.u8LowThr = threshold;
+  ret =
+      CVI_IVE_Thresh(m_handle, UNWRAP(pDst), UNWRAP(pDst), &thresh_ctrl, false);
+  if (ret != CVI_SUCCESS) {
+    LOGE("CVI_IVE_Thresh failed: %d\n", ret);
+  }
+  return ret;
+#else
   IVE_FRAME_DIFF_MOTION_CTRL_S ctrl = {
       .enSubMode = IVE_SUB_MODE_ABS,
       .enThrMode = IVE_THRESH_MODE_BINARY,
@@ -572,6 +692,83 @@ int32_t HWIVE::frameDiff(IVEImageImpl *pSrc1, IVEImageImpl *pSrc2,
 
   return CVI_IVE_FrameDiffMotion(m_handle, UNWRAP(pSrc1), UNWRAP(pSrc2),
                                  UNWRAP(pDst), &ctrl, false);
+#endif
+}
+
+#if defined(__CV190X__)
+// TPU IVE 的 Erode/Dilate 靠卷积饱和把结果变成 0/255；CV190X 上的饱和行为与之
+// 不同（实测输出会落在中间值），因此这里统一再串一次二值化，保证交给 CCL 的
+// 一定是 0/255 的二值图。
+static int32_t binarizeImage(IVE_HANDLE handle, IVE_IMAGE_S *img,
+                             CVI_U8 low_thr) {
+  IVE_THRESH_CTRL_S ctrl;
+  memset(&ctrl, 0, sizeof(ctrl));
+  ctrl.enMode = IVE_THRESH_MODE_BINARY;
+  ctrl.u8LowThr = low_thr;
+  ctrl.u8MinVal = 0;
+  ctrl.u8MaxVal = 255;
+  int32_t ret = CVI_IVE_Thresh(handle, img, img, &ctrl, false);
+  if (ret != CVI_SUCCESS) {
+    LOGE("binarize after morph failed: %d\n", ret);
+  }
+  return ret;
+}
+
+static void fillMorphMask(CVI_U8 *dst, size_t dst_size,
+                          const std::vector<int32_t> &mask) {
+  memset(dst, 0, dst_size);
+  size_t n = mask.size() < dst_size ? mask.size() : dst_size;
+  for (size_t i = 0; i < n; i++) {
+    dst[i] = static_cast<CVI_U8>(mask[i] != 0 ? 1 : 0);
+  }
+}
+
+#endif
+
+int32_t HWIVE::erode(IVEImageImpl *pSrc, IVEImageImpl *pDst,
+                     const std::vector<int32_t> &mask) {
+#if defined(__CV190X__)
+  IVE_ERODE_CTRL_S ctrl;
+  memset(&ctrl, 0, sizeof(ctrl));
+  fillMorphMask(ctrl.au8Mask, sizeof(ctrl.au8Mask), mask);
+  int32_t ret =
+      CVI_IVE_Erode(m_handle, UNWRAP(pSrc), UNWRAP(pDst), &ctrl, false);
+  if (ret != CVI_SUCCESS) {
+    LOGE("CVI_IVE_Erode failed: %d\n", ret);
+    return ret;
+  }
+  // 腐蚀后有效值只有"全白"一种，把中间值一并压成 0
+  return binarizeImage(m_handle, UNWRAP(pDst), 200);
+#else
+  (void)pSrc;
+  (void)pDst;
+  (void)mask;
+  LOGE("IVE erode is not supported on this platform\n");
+  return CVI_FAILURE;
+#endif
+}
+
+int32_t HWIVE::dilate(IVEImageImpl *pSrc, IVEImageImpl *pDst,
+                      const std::vector<int32_t> &mask) {
+#if defined(__CV190X__)
+  IVE_DILATE_CTRL_S ctrl;
+  memset(&ctrl, 0, sizeof(ctrl));
+  fillMorphMask(ctrl.au8Mask, sizeof(ctrl.au8Mask), mask);
+  int32_t ret =
+      CVI_IVE_Dilate(m_handle, UNWRAP(pSrc), UNWRAP(pDst), &ctrl, false);
+  if (ret != CVI_SUCCESS) {
+    LOGE("CVI_IVE_Dilate failed: %d\n", ret);
+    return ret;
+  }
+  // 膨胀后任何非零都应视作前景
+  return binarizeImage(m_handle, UNWRAP(pDst), 1);
+#else
+  (void)pSrc;
+  (void)pDst;
+  (void)mask;
+  LOGE("IVE dilate is not supported on this platform\n");
+  return CVI_FAILURE;
+#endif
 }
 
 }  // namespace ive
